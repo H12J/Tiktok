@@ -9,8 +9,9 @@ from baseline import FM, sigmoid
 from evaluate import evaluate
 from validation_only import load_train_valid
 from modules.loss_adapter import bpr_loss
+from data_path import resolve_data_dir
 
-DATA = os.path.join(KIT, "KuaiRand-Pure", "data")
+DATA = resolve_data_dir()
 
 class BPRFM(FM):
     def step_bpr(self, Xp, Xn):
@@ -30,30 +31,42 @@ class BPRFM(FM):
         self.b -= self.lr * (g.sum() - g.sum())
         return bpr_loss(zp, zn)
 
-def run(epochs=12, bs=8192, patience=3, seed=0):
-    splits = load_train_valid(DATA)
+def run(epochs=40, bs=8192, patience=4, seed=0, data_dir=None,
+        max_epochs=None, k=16, lr=0.001, batch_size=None):
+    if max_epochs is not None: epochs = max_epochs
+    if batch_size is not None: bs = batch_size
+    splits = load_train_valid(resolve_data_dir(data_dir))
     sys.path.insert(0, KIT)
     from data import encode
     enc, dim = encode({**splits, "test": []})
     Xtr, ytr, _ = enc["train"]; Xva, yva, users = enc["valid"]
-    model = BPRFM(dim, k=16, lr=.001, seed=seed); rng=np.random.default_rng(seed)
-    best=-1.; best_state=None; bad=0
+    model = BPRFM(dim, k=k, lr=lr, seed=seed); rng=np.random.default_rng(seed)
+    best=-1.; best_state=None; bad=0; gradient_sq=0.0
+    initial_state=(model.V.copy(),model.W.copy(),np.float32(model.b)); start_time=time.perf_counter()
     for ep in range(1, epochs+1):
         pos=np.flatnonzero(ytr>0); neg=np.flatnonzero(ytr<=0)
         n=min(len(pos),len(neg)); rng.shuffle(pos); rng.shuffle(neg); losses=[]
         for i in range(0,n,bs):
             end = min(i + bs, n)
+            zp=model.predict(Xtr[pos[i:end]]); zn=model.predict(Xtr[neg[i:end]])
+            gradient_sq += float(2*np.sum(sigmoid(zn-zp)**2))
             losses.append(model.step_bpr(Xtr[pos[i:end]], Xtr[neg[i:end]]))
         va=evaluate(users,yva,model.predict(Xva)); print(f"epoch {ep:02d} | bpr_loss {np.mean(losses):.5f} | validation {va}",flush=True)
         if va['primary'] > best+1e-5: best=va['primary']; best_state=(model.V.copy(),model.W.copy(),model.b); bad=0
         else: bad+=1
         if bad>=patience: break
     model.V,model.W,model.b=best_state; va=evaluate(users,yva,model.predict(Xva))
+    runtime_seconds=time.perf_counter()-start_time
+    parameter_delta=float(np.sqrt(np.sum((best_state[0]-initial_state[0])**2)+np.sum((best_state[1]-initial_state[1])**2)+(best_state[2]-initial_state[2])**2))
     result={"experiment":"bpr_fm","status":"success","split":"validation_only","test_access":False,
             "metrics":{k:float(v) for k,v in va.items()},"baseline_primary":0.6015,
-            "delta_primary":float(va['primary']-.6015),"epochs":ep}
+            "delta_primary":float(va['primary']-.6015),"actual_epochs":ep,
+            "runtime_seconds":runtime_seconds,"gradient_l2":float(np.sqrt(gradient_sq)),
+            "parameter_delta_l2":parameter_delta}
     os.makedirs(os.path.join(ROOT,"runs"),exist_ok=True)
     with open(os.path.join(ROOT,"runs","bpr_fm_result.json"),"w",encoding="utf-8") as f: json.dump(result,f,indent=2)
     print(json.dumps(result,indent=2)); return result
 
-if __name__ == "__main__": run()
+if __name__ == "__main__":
+    import argparse
+    ap=argparse.ArgumentParser(); ap.add_argument("--data-dir"); ap.add_argument("--k",type=int,default=16); ap.add_argument("--lr",type=float,default=.001); ap.add_argument("--batch-size",type=int,default=8192); ap.add_argument("--max-epochs",type=int,default=40); ap.add_argument("--patience",type=int,default=4); ap.add_argument("--seed",type=int,default=0); a=ap.parse_args(); run(max_epochs=a.max_epochs,k=a.k,lr=a.lr,batch_size=a.batch_size,patience=a.patience,seed=a.seed,data_dir=a.data_dir)

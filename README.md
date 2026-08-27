@@ -38,50 +38,131 @@ runs/                             # 實驗 JSON、log、leaderboard
 outputs/                          # checkpoint 與 submission artifacts
 ```
 
-## 環境與基本執行
+## macOS 環境與實際執行方式
 
-不要上傳或複製本機 conda environment。請用 `environment.yml` 在新電腦重建：
+以下指令從專案根目錄執行。不要上傳或複製本機 conda environment，請用
+`environment.yml` 在新電腦重建：
 
-```powershell
+```bash
+cd /Users/manling/Tiktok-mac-test
 conda env create -f environment.yml
 conda activate tiktok
 ```
 
-接著將官方 KuaiRand-Pure Starter Kit 資料放到：
+也可以依照 `requirements.txt` 安裝 Python dependencies：
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+### KuaiRand-Pure data
+
+官方 KuaiRand-Pure 資料應放在：
 
 ```text
-kuairand-starter-kit\KuaiRand-Pure\data\
+kuairand-starter-kit/KuaiRand-Pure/data/
 ```
 
-原始資料不放入 GitHub；請依主辦方提供的下載方式取得。
+完整路徑範例：
 
-```powershell
+```text
+/Users/manling/Tiktok-mac-test/kuairand-starter-kit/KuaiRand-Pure/data/
+```
+
+原始資料依主辦方提供的方式下載，不放入 Git repository。
+
+如果資料位於其他位置，可用 `KUAIRAND_DATA_DIR` 指定：
+
+```bash
+export KUAIRAND_DATA_DIR=/Users/manling/Documents/Tiktok-mac-test/kuairand-starter-kit/KuaiRand-Pure/data
+```
+
+也可以在單次執行時指定：
+
+```bash
+KUAIRAND_DATA_DIR=/path/to/KuaiRand-Pure/data python -u agent/validation_effect_runner.py
+```
+
+命令列的 `--data-dir` 優先於環境變數（若該入口支援此參數）。
+
+### 執行 pytest
+
+```bash
 conda activate tiktok
-cd D:\tiktok
+python -m pytest tests -v
 ```
 
-Validation-only baseline：
+### Headroom integration smoke test
 
-```powershell
-python -u agent\validation_experiment_runner.py baseline_fm
+Smoke test 用於確認 modules 可載入、feature shape 正確、gradient 進入 FM
+update，以及模型參數確實發生變化。它不是正式模型效果 benchmark：
+
+```bash
+conda activate tiktok
+python -u agent/headroom_integration_smoke.py
 ```
 
-BPR：
+### Validation effect runner
 
-```powershell
-python -u agent\validation_experiment_runner.py bpr_fm
+正式 validation-only runner 會使用完整 train/validation data，並執行：
+
+```text
+baseline_fm, bpr_fm, listwise_fm, history_fm, multitask_fm, cwm_fm
 ```
 
-Other registered modes：
+執行方式：
 
-```powershell
-python -u agent\validation_experiment_runner.py listwise_fm
-python -u agent\validation_experiment_runner.py history_fm
-python -u agent\validation_experiment_runner.py multitask_fm
-python -u agent\validation_experiment_runner.py cwm_fm
+```bash
+conda activate tiktok
+python -u agent/validation_effect_runner.py \
+  --data-dir /path/to/KuaiRand-Pure/data
 ```
 
-每個 runner 都會將 stdout/stderr 保存到 `runs/experiment_###_<name>.log`，並寫入對應 JSON。`runs/validation_leaderboard.json` 只比較 validation primary。
+若已設定 `KUAIRAND_DATA_DIR`，可省略 `--data-dir`：
+
+```bash
+python -u agent/validation_effect_runner.py
+```
+
+Runner 使用一致的 `seed=0`、`k=16`、`lr=0.001`、`batch_size=8192`、
+`max_epochs=40`、`patience=4`，並以官方 `evaluate.py` 計算 GAUC、nDCG@5
+與 `primary`。
+
+輸出位置：
+
+```text
+runs/validation_effect_results.json
+runs/validation_effect.log
+runs/validation_effect_<experiment>.log
+```
+
+所有正式開發與模型選擇只使用 train/validation。validation-only loader 不建立、
+不載入、不評估 test split；test/hidden test 不得進入調參或 Gemini loop。
+
+### Git branch 與提交
+
+開始工作前建立獨立 branch：
+
+```bash
+git switch -c codex/<short-description>
+```
+
+檢查變更後提交：
+
+```bash
+git status
+git diff
+git add README.md agent tests
+git commit -m "docs: update macOS project usage"
+```
+
+請依實際修改內容調整 `git add` 範圍，避免加入資料或產物。
+
+明確禁止提交下列內容：
+
+- 官方 KuaiRand-Pure 原始 dataset（包括 `kuairand-starter-kit/KuaiRand-Pure/data/`）
+- `runs/` 內的 logs、JSON、leaderboard 與其他實驗產物
+- macOS 自動產生的 `.DS_Store` 檔案
 
 ## 系統 workflow
 
